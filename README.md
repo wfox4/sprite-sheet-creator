@@ -1,6 +1,6 @@
 # Character Animation Toolkit
 
-A comprehensive tool for viewing 3D character models, creating sprite sheets, and exporting animations.
+A comprehensive tool for viewing 3D character models, creating sprite sheets, and exporting animations. Updated this with some QoL improvements, like importing multiple animations after you upload a mesh, and fixing textures for meshes after importing.
 
 ## Features
 
