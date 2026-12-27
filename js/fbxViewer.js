@@ -26,6 +26,1594 @@ document.addEventListener('DOMContentLoaded', async function() {
     
     // Fix the scroll wheel to zoom functionality with a direct implementation
     let zoomFactor = 5; // Initial orthographic zoom level
+    let fitZoomFactor = 5; // Fit zoom before the user's multiplier
+    let zoomMultiplier = 1;
+    let cameraTarget = new BABYLON.Vector3(0, 1, 0);
+    
+    // Display status messages to the user
+    function showStatus(message, isError = false) {
+        statusElement.textContent = message;
+        statusElement.className = isError ? 'error' : 'info';
+        console.log(isError ? 'ERROR: ' : 'INFO: ', message);
+    }
+    
+    // Add camera adjustment variables
+    let cameraOffsetX = 0;
+    let cameraOffsetY = 0;
+    const cameraAdjustStep = 0.25; // How much to move the camera per adjustment
+
+    // Character and camera facing/tilt variables
+    let characterYRotation = Math.PI / 2; // Character facing direction (default: profile)
+    let cameraBeta = Math.PI / 3;         // Camera elevation angle (tilt)
+    let cameraAlpha = Math.PI / 2;        // Camera horizontal orbit angle
+    
+    /**
+     * Updates orthographic camera settings based on zoom factor
+     * This keeps the orthographic view consistent with zoom level
+     */
+    function updateOrthoCamera() {
+        if (!camera) return;
+        
+        camera.mode = BABYLON.Camera.ORTHOGRAPHIC_CAMERA;
+        const aspectRatio = engine.getAspectRatio(camera) || 1;
+        
+        camera.orthoTop = zoomFactor;
+        camera.orthoBottom = -zoomFactor;
+        camera.orthoLeft = -zoomFactor * aspectRatio;
+        camera.orthoRight = zoomFactor * aspectRatio;
+        
+        const baseTarget = cameraTarget || new BABYLON.Vector3(0, 1, 0);
+        const target = new BABYLON.Vector3(
+            baseTarget.x + cameraOffsetX,
+            baseTarget.y + cameraOffsetY,
+            baseTarget.z
+        );
+        const alpha = camera.alpha;
+        const beta = camera.beta;
+        const radius = camera.radius;
+        camera.setTarget(target);
+        camera.alpha = alpha;
+        camera.beta = beta;
+        camera.radius = radius;
+    }
+
+    function syncZoomControl() {
+        const input = document.getElementById('framingZoomInput');
+        if (input && document.activeElement !== input) {
+            input.value = zoomMultiplier.toFixed(2);
+        }
+    }
+    
+    // Add these functions for camera adjustment
+    function adjustCameraPosition(directionX, directionY) {
+        cameraOffsetX += directionX * cameraAdjustStep;
+        cameraOffsetY += directionY * cameraAdjustStep;
+        updateOrthoCamera();
+        
+        // Update status to show camera position
+        showStatus(`Camera offset: X=${cameraOffsetX.toFixed(2)}, Y=${cameraOffsetY.toFixed(2)}`);
+    }
+    
+    function resetCameraPosition() {
+        cameraOffsetX = 0;
+        cameraOffsetY = 0;
+        updateOrthoCamera();
+        showStatus("Camera position reset");
+    }
+
+    function applyCharacterRotation() {
+        const target = character || window.currentCharacter;
+        if (target) {
+            target.rotation.y = characterYRotation;
+        }
+    }
+
+    function applyCameraView() {
+        if (camera) {
+            camera.alpha = cameraAlpha;
+            camera.beta = cameraBeta;
+        }
+    }
+
+    function resetCharacterView() {
+        characterYRotation = Math.PI / 2;
+        cameraBeta = Math.PI / 3;
+        cameraAlpha = Math.PI / 2;
+        applyCharacterRotation();
+        applyCameraView();
+        showStatus("Character view reset");
+    }
+    
+    // Create the scene
+    const createScene = async function() {
+        scene = new BABYLON.Scene(engine);
+        window.scene = scene; // Make scene globally accessible
+        
+        // Set transparent background by setting alpha to 0
+        scene.clearColor = new BABYLON.Color4(0, 0, 0, 0);
+        
+        // Enable alpha blending (required for transparent backgrounds)
+        engine.setHardwareScalingLevel(1);
+        engine.alpha = true;
+        engine.alphaMode = BABYLON.Engine.ALPHA_COMBINE;
+        
+        // Add a light
+        const light = new BABYLON.HemisphericLight('light', new BABYLON.Vector3(0, 1, 0), scene);
+        light.intensity = 0.7;
+        
+        // Add directional light for better lighting from the side
+        const dirLight = new BABYLON.DirectionalLight('dirLight', new BABYLON.Vector3(-1, -0.5, 0), scene);
+        dirLight.position = new BABYLON.Vector3(10, 10, 0);
+        dirLight.intensity = 0.8;
+        
+        // Create a 2D side-view camera with elevated position
+        // Use Math.PI/2 for the alpha value to position camera on the side
+        camera = new BABYLON.ArcRotateCamera(
+            'camera', 
+            Math.PI/2,    // Alpha: side view
+            Math.PI/3,    // Beta: elevated angle
+            15,           // Initial radius
+            new BABYLON.Vector3(0, 1, 0),  // Target point
+            scene
+        );
+        camera.mode = BABYLON.Camera.ORTHOGRAPHIC_CAMERA;
+        camera.lowerBetaLimit = Math.PI / 180;
+        camera.upperBetaLimit = Math.PI * 359 / 180;
+        
+        // Enable wheel (remove any existing wheel limitations)
+        camera.useFramingBehavior = false;
+        camera.panningSensibility = 100; // Lower = more sensitive panning
+        
+        // Set initial orthographic view size
+        updateOrthoCamera();
+        
+        // Add this simple direct event listener for wheel scrolling
+        canvas.addEventListener("wheel", function(event) {
+            event.preventDefault();
+            
+            // Adjust zoom factor based on wheel direction
+            if (event.deltaY < 0) {
+                // Zoom in
+                zoomFactor *= 0.9; 
+            } else {
+                // Zoom out
+                zoomFactor *= 1.1;
+            }
+            
+            // Keep zoom finite without imposing an upper zoom-out limit
+            zoomFactor = Math.max(0.0001, zoomFactor);
+            zoomMultiplier = fitZoomFactor > 0 ? zoomFactor / fitZoomFactor : 1;
+            syncZoomControl();
+            
+            // Apply the new zoom level
+            updateOrthoCamera();
+            
+            // Display the zoom level for debugging
+            showStatus(`Zoom level: ${zoomFactor.toFixed(1)}x`);
+        });
+        
+        // Use very large fixed bounds for massive imported models.
+        camera.lowerRadiusLimit = 0.000001;
+        camera.upperRadiusLimit = 10000000;
+        camera.minZ = 0.000001;
+        camera.maxZ = 10000000;
+        
+        // Allow limited panning for better viewing
+        camera.panningSensibility = 50;
+        camera.panningAxis = new BABYLON.Vector3(1, 1, 0); // Only allow panning in X and Y
+        
+        // Create a simple ground
+        // const ground = BABYLON.MeshBuilder.CreateGround('ground', {width: 50, height: 50}, scene);
+        // const groundMaterial = new BABYLON.StandardMaterial('groundMat', scene);
+        // groundMaterial.diffuseColor = new BABYLON.Color3(0.2, 0.2, 0.2);
+        // groundMaterial.specularColor = new BABYLON.Color3(0, 0, 0);
+        // groundMaterial.alpha = 0; // Make the ground transparent
+        // ground.material = groundMaterial;
+        // ground.position.y = 0;
+        
+        // Try to load the character model
+      //  await loadCharacterModel();
+        
+        // Create camera adjustment UI
+        createCameraControls();
+        
+        // Dispatch event when scene is ready
+        window.dispatchEvent(new CustomEvent('sceneReady'));
+        
+        return scene;
+    };
+    
+    // Add this after the createScene function but before the event listeners
+
+    function fitModelToView(meshes) {
+        if (!camera || !scene || !meshes || meshes.length === 0) return;
+
+        // Scene.updateTransforms is not available in all Babylon versions.
+        // Update the imported hierarchy explicitly before reading world bounds.
+        const visited = new Set();
+        const updateWorldTransform = node => {
+            if (!node || visited.has(node)) return;
+            visited.add(node);
+            if (typeof node.computeWorldMatrix === 'function') node.computeWorldMatrix(true);
+            if (typeof node.getChildren === 'function') node.getChildren().forEach(updateWorldTransform);
+        };
+        const updateTransforms = () => {
+            if (window.currentCharacter) updateWorldTransform(window.currentCharacter);
+            scene.transformNodes.forEach(updateWorldTransform);
+            meshes.forEach(updateWorldTransform);
+        };
+
+        updateTransforms();
+        meshes.forEach(mesh => {
+            if (!mesh) return;
+            mesh.alwaysSelectAsActiveMesh = true;
+            if (typeof mesh.refreshBoundingInfo === 'function') {
+                try {
+                    mesh.refreshBoundingInfo(true);
+                } catch (_) {
+                    // Use the existing bounds if this Babylon version rejects the option.
+                }
+            }
+        });
+        updateTransforms();
+
+        const minimum = new BABYLON.Vector3(Infinity, Infinity, Infinity);
+        const maximum = new BABYLON.Vector3(-Infinity, -Infinity, -Infinity);
+        let hasBounds = false;
+
+        meshes.forEach(mesh => {
+            if (!mesh || mesh.getTotalVertices() === 0) return;
+
+            const box = mesh.getBoundingInfo().boundingBox;
+            const min = box.minimumWorld;
+            const max = box.maximumWorld;
+            if (!min || !max ||
+                !Number.isFinite(min.x) || !Number.isFinite(min.y) || !Number.isFinite(min.z) ||
+                !Number.isFinite(max.x) || !Number.isFinite(max.y) || !Number.isFinite(max.z)) return;
+
+            minimum.x = Math.min(minimum.x, min.x);
+            minimum.y = Math.min(minimum.y, min.y);
+            minimum.z = Math.min(minimum.z, min.z);
+            maximum.x = Math.max(maximum.x, max.x);
+            maximum.y = Math.max(maximum.y, max.y);
+            maximum.z = Math.max(maximum.z, max.z);
+            hasBounds = true;
+        });
+
+        if (!hasBounds) return;
+
+        const center = new BABYLON.Vector3(
+            (minimum.x + maximum.x) / 2,
+            (minimum.y + maximum.y) / 2,
+            (minimum.z + maximum.z) / 2
+        );
+        const size = new BABYLON.Vector3(
+            maximum.x - minimum.x,
+            maximum.y - minimum.y,
+            maximum.z - minimum.z
+        );
+        const modelRadius = Math.max(size.length() / 2, 0.001);
+        const aspectRatio = engine.getAspectRatio(camera) || 1;
+        const zoomInput = document.getElementById('framingZoomInput');
+        const zoomValue = zoomInput ? parseFloat(zoomInput.value) : 1;
+        zoomMultiplier = Number.isFinite(zoomValue) ? Math.max(0.1, Math.min(100, zoomValue)) : 1;
+        // Keep a fixed safety margin without exposing a per-import padding setting.
+        const margin = 1.2;
+
+        cameraTarget = center;
+        cameraOffsetX = 0;
+        cameraOffsetY = 0;
+        if (camera.targetScreenOffset) camera.targetScreenOffset.set(0, 0);
+
+        // Orthographic framing should use the model's projected width and height,
+        // not its 3D diagonal (which also counts depth and creates excess padding).
+        camera.minZ = 0.000001;
+        camera.maxZ = 10000000;
+        const fitAlpha = camera.alpha;
+        const fitBeta = camera.beta;
+        const fitRadius = Math.max(modelRadius * 2, 1);
+        camera.radius = fitRadius;
+        camera.setTarget(cameraTarget);
+        // setTarget can rebuild the orbit angles; preserve the intended view.
+        camera.alpha = fitAlpha;
+        camera.beta = fitBeta;
+        camera.radius = fitRadius;
+        const viewMatrix = camera.getViewMatrix();
+
+        let projectedMinX = Infinity;
+        let projectedMinY = Infinity;
+        let projectedMaxX = -Infinity;
+        let projectedMaxY = -Infinity;
+        let hasProjectedBounds = false;
+        const point = new BABYLON.Vector3();
+        const worldPoint = new BABYLON.Vector3();
+        const transformedWorldPoint = new BABYLON.Vector3();
+        const includePoint = world => {
+            BABYLON.Vector3.TransformCoordinatesToRef(world, viewMatrix, point);
+            if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return;
+            projectedMinX = Math.min(projectedMinX, point.x);
+            projectedMaxX = Math.max(projectedMaxX, point.x);
+            projectedMinY = Math.min(projectedMinY, point.y);
+            projectedMaxY = Math.max(projectedMaxY, point.y);
+            hasProjectedBounds = true;
+        };
+
+        meshes.forEach(mesh => {
+            if (!mesh || mesh.getTotalVertices() === 0) return;
+            const positions = mesh.getVerticesData(BABYLON.VertexBuffer.PositionKind);
+            if (!positions || !positions.length) return;
+
+            const worldMatrix = mesh.getWorldMatrix();
+            const vertexCount = Math.floor(positions.length / 3);
+            // Bound very large imports while retaining a useful framing sample.
+            const stride = Math.max(1, Math.ceil(vertexCount / 50000));
+            for (let i = 0; i < vertexCount; i += stride) {
+                const index = i * 3;
+                worldPoint.set(positions[index], positions[index + 1], positions[index + 2]);
+                BABYLON.Vector3.TransformCoordinatesToRef(worldPoint, worldMatrix, transformedWorldPoint);
+                includePoint(transformedWorldPoint);
+            }
+        });
+
+        // Fallback for point clouds or meshes without position data.
+        if (!hasProjectedBounds) {
+            for (const x of [minimum.x, maximum.x]) {
+                for (const y of [minimum.y, maximum.y]) {
+                    for (const z of [minimum.z, maximum.z]) {
+                        includePoint(new BABYLON.Vector3(x, y, z));
+                    }
+                }
+            }
+        }
+
+        if (!hasProjectedBounds) {
+            fitZoomFactor = modelRadius * margin / Math.min(1, aspectRatio);
+            zoomFactor = fitZoomFactor * zoomMultiplier;
+            camera.radius = Math.max(camera.radius, modelRadius * 2 + 1);
+            syncZoomControl();
+            updateOrthoCamera();
+            return;
+        }
+
+        const projectedWidth = projectedMaxX - projectedMinX;
+        const projectedHeight = projectedMaxY - projectedMinY;
+        const projectedCenterX = (projectedMinX + projectedMaxX) / 2;
+        const projectedCenterY = (projectedMinY + projectedMaxY) / 2;
+
+        // Move the target in camera space so the projected content is centered.
+        const inverseView = viewMatrix.clone();
+        inverseView.invert();
+        const targetOffset = BABYLON.Vector3.TransformNormal(
+            new BABYLON.Vector3(projectedCenterX, projectedCenterY, 0),
+            inverseView
+        );
+        cameraTarget = cameraTarget.add(targetOffset);
+
+        fitZoomFactor = Math.max(
+            0.001,
+            Math.max(projectedHeight / 2, projectedWidth / (2 * aspectRatio)) * margin
+        );
+        zoomFactor = fitZoomFactor * zoomMultiplier;
+        camera.radius = Math.max(camera.radius, modelRadius * 2 + 1);
+        syncZoomControl();
+        updateOrthoCamera();
+    }
+
+    function createCharacterWrapper(transformNodes, meshes, sceneMeshes) {
+        const nodes = transformNodes.concat(meshes);
+        const nodeSet = new Set(nodes);
+        let roots = nodes.filter(node => !node.parent || !nodeSet.has(node.parent));
+        if (!roots.length) roots = sceneMeshes.filter(mesh => !mesh.parent);
+        if (!roots.length) {
+            const fallback = transformNodes[0] || meshes[0] || sceneMeshes[0];
+            if (fallback) roots = [fallback];
+        }
+
+        const wrapper = new BABYLON.TransformNode('characterRoot', scene);
+        roots.forEach(node => {
+            if (!node.parent) {
+                node.parent = wrapper;
+            } else if (typeof node.setParent === 'function') {
+                node.setParent(wrapper, true);
+            } else {
+                node.parent = wrapper;
+            }
+        });
+        return wrapper;
+    }
+
+    function replaceCharacter(container) {
+        if (!scene) return;
+
+        // Capture and validate the new asset before deleting the current model.
+        const importedMeshes = (container.meshes || []).slice();
+        const importedTransformNodes = (container.transformNodes || []).slice();
+        const importedAnimations = (container.animationGroups || []).slice();
+        const importedSkeletons = (container.skeletons || []).slice();
+        const previousMeshes = new Set(scene.meshes);
+        const previousAnimations = new Set(scene.animationGroups);
+        const previousSkeletons = new Set(scene.skeletons);
+        container.addAllToScene();
+
+        const sceneMeshes = scene.meshes.filter(mesh => !previousMeshes.has(mesh) && mesh !== scene.ground);
+        const newAnimations = scene.animationGroups.filter(group => !previousAnimations.has(group));
+        const newSkeletons = scene.skeletons.filter(skeleton => !previousSkeletons.has(skeleton));
+        const meshes = Array.from(new Set(sceneMeshes.concat(importedMeshes)));
+        const animations = Array.from(new Set(newAnimations.concat(importedAnimations)));
+        animations.forEach(removeNullAnimationTargets);
+        for (let index = animations.length - 1; index >= 0; index--) {
+            if (!animations[index].targetedAnimations.length) animations.splice(index, 1);
+        }
+        const skeletons = Array.from(new Set(newSkeletons.concat(importedSkeletons)));
+        if (!meshes.some(mesh => mesh.getTotalVertices() > 0)) {
+            throw new Error('The imported file contains no mesh geometry');
+        }
+
+        const preservedMeshes = new Set(meshes);
+        const preservedAnimations = new Set(animations);
+        const preservedSkeletons = new Set(skeletons);
+
+        // Remove only assets belonging to the previous character.
+        scene.animationGroups.slice().forEach(group => {
+            if (preservedAnimations.has(group)) return;
+            group.stop();
+            group.reset();
+            group.dispose();
+        });
+        scene.meshes.slice().forEach(mesh => {
+            if (mesh !== scene.ground && !preservedMeshes.has(mesh)) mesh.dispose();
+        });
+        scene.skeletons.slice().forEach(skeleton => {
+            if (!preservedSkeletons.has(skeleton)) skeleton.dispose();
+        });
+        window.currentCharacter = null;
+        window.currentAnimationGroup = null;
+
+        const root = createCharacterWrapper(importedTransformNodes, meshes, sceneMeshes);
+        window.currentCharacterMeshes = meshes;
+        window.currentCharacter = root;
+        window.animationGroups = animations;
+        character = root;
+        animationGroups = animations;
+        
+        // Position the complete imported hierarchy without overwriting its transforms.
+        root.position = new BABYLON.Vector3(0, 0, 0);
+        root.rotation = new BABYLON.Vector3(0, characterYRotation, 0);
+        root.scaling = new BABYLON.Vector3(1, 1, 1);
+        fitModelToView(meshes);
+
+        // Update animation list
+        const animationList = document.getElementById('animationList');
+        animationList.innerHTML = '';
+        animations.forEach((group, index) => {
+            const option = document.createElement('option');
+            option.value = index;
+            option.text = group.name;
+            animationList.appendChild(option);
+        });
+
+        if (animations.length > 0) {
+            window.currentAnimationGroup = animations[0];
+            window.animationGroups = animations;
+            populateAnimationList();
+            playAnimation(0);
+        }
+
+        return window.currentCharacter;
+    }
+
+    function removeNullAnimationTargets(group) {
+        if (!group || !group.targetedAnimations) return;
+        for (let index = group.targetedAnimations.length - 1; index >= 0; index--) {
+            if (!group.targetedAnimations[index].target) {
+                group.targetedAnimations.splice(index, 1);
+            }
+        }
+    }
+
+    // Make the function globally accessible
+    window.replaceCharacter = replaceCharacter;
+
+    document.getElementById('animationUpload').addEventListener('change', (event) => {
+        const file = event.target.files[0];
+        if (!file || !scene) return;
+
+        const extension = file.name.split('.').pop().toLowerCase();
+        if (!['fbx', 'glb', 'gltf'].includes(extension)) {
+            showStatus('Please choose an FBX, GLB, or glTF animation file.', true);
+            return;
+        }
+
+        const blobUrl = URL.createObjectURL(file);
+        const previousGroups = scene.animationGroups.slice();
+        const preservedMeshes = scene.meshes.slice();
+        const targetConverter = (target) => {
+            const name = target && target.name ? target.name : target;
+            if (!name) return null;
+
+            const root = window.currentCharacter;
+            if (root) {
+                if (root.name === name) return root;
+                if (typeof root.getDescendants === 'function') {
+                    const descendant = root.getDescendants(false).find(node => node.name === name);
+                    if (descendant) return descendant;
+                }
+            }
+
+            const meshes = window.currentCharacterMeshes || [];
+            for (const mesh of meshes) {
+                if (!mesh.skeleton) continue;
+                let bone = typeof mesh.skeleton.getBoneByName === 'function'
+                    ? mesh.skeleton.getBoneByName(name)
+                    : null;
+                if (!bone) {
+                    bone = (mesh.skeleton.bones || []).find(candidate => candidate.name === name);
+                }
+                if (bone) return bone;
+            }
+
+            const node = scene.getNodeByName(name);
+            if (node) return node;
+            return typeof scene.getBoneByName === 'function' ? scene.getBoneByName(name) : null;
+        };
+        const loadingMode = BABYLON.SceneLoaderAnimationGroupLoadingMode &&
+            BABYLON.SceneLoaderAnimationGroupLoadingMode.NoSync !== undefined
+            ? BABYLON.SceneLoaderAnimationGroupLoadingMode.NoSync : 3;
+
+        const onSuccess = () => {
+            // Animation import must never replace the current character meshes.
+            preservedMeshes.forEach(mesh => {
+                if (!mesh.isDisposed() && scene.meshes.indexOf(mesh) === -1) scene.addMesh(mesh);
+            });
+
+            const groups = scene.animationGroups.slice();
+            groups.forEach(removeNullAnimationTargets);
+            const newGroups = groups.filter(group => previousGroups.indexOf(group) === -1);
+            const playableGroups = groups.filter(group => group.targetedAnimations.length > 0);
+            animationGroups = playableGroups;
+            window.animationGroups = playableGroups;
+            populateAnimationList();
+
+            const newPlayableGroups = newGroups.filter(group => playableGroups.indexOf(group) !== -1);
+            const preferred = newPlayableGroups[newPlayableGroups.length - 1] || playableGroups[playableGroups.length - 1];
+            const index = preferred ? playableGroups.indexOf(preferred) : -1;
+            if (index >= 0) playAnimation(index);
+            showStatus(preferred ? `Animation imported: ${preferred.name}` : 'No animations with valid targets found.');
+            URL.revokeObjectURL(blobUrl);
+        };
+        const onError = (_scene, message, exception) => {
+            const error = exception || message;
+            showStatus('Error importing animation: ' + (error && error.message ? error.message : error), true);
+            URL.revokeObjectURL(blobUrl);
+        };
+
+        showStatus('Importing animation...');
+        try {
+            BABYLON.SceneLoader.ImportAnimations(
+                '', blobUrl, scene, false, loadingMode, targetConverter,
+                onSuccess, null, onError, '.' + extension, file.name
+            );
+        } catch (error) {
+            onError(scene, error.message, error);
+        }
+    });
+
+    // Function to try loading the character model with fallbacks
+    async function loadCharacterModel() {
+        showStatus("Loading character model...");
+        
+        // Check if file exists first (using fetch to check)
+        try {
+            // Try GLB first (changed order - GLB first, then FBX)
+            await tryLoadGLB();
+        }
+        catch (glbError) {
+            console.error("Error loading GLB:", glbError);
+            
+            try {
+                // Try FBX as fallback
+                await tryLoadFBX();
+            }
+            catch (fbxError) {
+                console.error("Error loading FBX:", fbxError);
+                
+                // Final fallback - create a simple character
+                createFallbackCharacter();
+                showStatus("Using fallback character. Please place a valid model in the models folder.", true);
+            }
+        }
+    }
+    
+    // Try loading GLB file
+    async function tryLoadGLB() {
+        // Check if file exists first
+        const response = await fetch('models/character.glb', { method: 'HEAD' });
+        if (!response.ok) {
+            throw new Error("GLB file not found");
+        }
+        
+        showStatus("Loading GLB model...");
+        
+        const result = await BABYLON.SceneLoader.ImportMeshAsync('', 'models/', 'character.glb', scene);
+        
+        // Process the loaded model
+        processLoadedModel(result);
+        showStatus("GLB model loaded successfully!");
+    }
+    
+    // Try loading FBX file
+    async function tryLoadFBX() {
+        // Check if file exists first
+        const response = await fetch('models/character.fbx', { method: 'HEAD' });
+        if (!response.ok) {
+            throw new Error("FBX file not found");
+        }
+        
+        showStatus("Loading FBX model...");
+        
+        const result = await BABYLON.SceneLoader.ImportMeshAsync('', 'models/', 'character.fbx', scene);
+        
+        // Process the loaded model
+        processLoadedModel(result);
+        showStatus("FBX model loaded successfully!");
+    }
+    
+    // Create a fallback character if model loading fails
+    function createFallbackCharacter() {
+        // Create a simple character made of shapes
+        const body = BABYLON.MeshBuilder.CreateBox("body", {height: 2, width: 0.75, depth: 0.5}, scene);
+        body.position.y = 1;
+        
+        const head = BABYLON.MeshBuilder.CreateSphere("head", {diameter: 0.7}, scene);
+        head.position.y = 2.4;
+        head.parent = body;
+        
+        const leftArm = BABYLON.MeshBuilder.CreateBox("leftArm", {height: 1.2, width: 0.25, depth: 0.25}, scene);
+        leftArm.position.x = -0.5;
+        leftArm.position.y = 1;
+        leftArm.parent = body;
+        
+        const rightArm = BABYLON.MeshBuilder.CreateBox("rightArm", {height: 1.2, width: 0.25, depth: 0.25}, scene);
+        rightArm.position.x = 0.5;
+        rightArm.position.y = 1;
+        rightArm.parent = body;
+        
+        const leftLeg = BABYLON.MeshBuilder.CreateBox("leftLeg", {height: 1.5, width: 0.3, depth: 0.3}, scene);
+        leftLeg.position.x = -0.2;
+        leftLeg.position.y = -0.75;
+        leftLeg.parent = body;
+        
+        const rightLeg = BABYLON.MeshBuilder.CreateBox("rightLeg", {height: 1.5, width: 0.3, depth: 0.3}, scene);
+        rightLeg.position.x = 0.2;
+        rightLeg.position.y = -0.75;
+        rightLeg.parent = body;
+        
+        // Create material for the character
+        const characterMaterial = new BABYLON.StandardMaterial("charMaterial", scene);
+        characterMaterial.diffuseColor = new BABYLON.Color3(0.5, 0.5, 1.0);
+        
+        // Apply material to all parts
+        body.material = characterMaterial;
+        head.material = characterMaterial;
+        leftArm.material = characterMaterial;
+        rightArm.material = characterMaterial;
+        leftLeg.material = characterMaterial;
+        rightLeg.material = characterMaterial;
+        
+        // Create a simple animation
+        const walkAnim = new BABYLON.Animation(
+            "walkAnimation", 
+            "rotation.x", 
+            30,
+            BABYLON.Animation.ANIMATIONTYPE_FLOAT,
+            BABYLON.Animation.ANIMATIONLOOPMODE_CYCLE
+        );
+        
+        const walkKeys = [];
+        walkKeys.push({ frame: 0, value: -Math.PI / 10 });
+        walkKeys.push({ frame: 15, value: Math.PI / 10 });
+        walkKeys.push({ frame: 30, value: -Math.PI / 10 });
+        walkAnim.setKeys(walkKeys);
+        
+        const armAnim = new BABYLON.Animation(
+            "armAnimation", 
+            "rotation.x", 
+            30,
+            BABYLON.Animation.ANIMATIONTYPE_FLOAT,
+            BABYLON.Animation.ANIMATIONLOOPMODE_CYCLE
+        );
+        
+        const armKeys = [];
+        armKeys.push({ frame: 0, value: Math.PI / 4 });
+        armKeys.push({ frame: 15, value: -Math.PI / 4 });
+        armKeys.push({ frame: 30, value: Math.PI / 4 });
+        armAnim.setKeys(armKeys);
+        
+        // Create animation groups
+        const walkAnimGroup = new BABYLON.AnimationGroup("Walk");
+        walkAnimGroup.addTargetedAnimation(walkAnim, leftLeg);
+        walkAnimGroup.addTargetedAnimation(new BABYLON.Animation(walkAnim), rightLeg);
+        walkAnimGroup.addTargetedAnimation(armAnim, leftArm);
+        walkAnimGroup.addTargetedAnimation(armAnim, rightArm);
+        
+        const idleAnimGroup = new BABYLON.AnimationGroup("Idle");
+        const idleAnim = new BABYLON.Animation(
+            "idleAnimation", 
+            "position.y", 
+            30,
+            BABYLON.Animation.ANIMATIONTYPE_FLOAT,
+            BABYLON.Animation.ANIMATIONLOOPMODE_CYCLE
+        );
+        
+        const idleKeys = [];
+        idleKeys.push({ frame: 0, value: body.position.y });
+        idleKeys.push({ frame: 15, value: body.position.y + 0.05 });
+        idleKeys.push({ frame: 30, value: body.position.y });
+        idleAnim.setKeys(idleKeys);
+        
+        idleAnimGroup.addTargetedAnimation(idleAnim, body);
+        
+        // Store animations and character
+        animationGroups = [idleAnimGroup, walkAnimGroup];
+        character = body;
+        
+        // Populate animation list
+        populateAnimationList();
+        
+        // For a side view, adjust the orientation of the fallback character
+        body.rotation.y = characterYRotation; // Rotate to face the camera
+    }
+    
+    // Process loaded character model
+    function processLoadedModel(result) {
+        const meshes = result.meshes || [];
+        if (!meshes.some(mesh => mesh.getTotalVertices() > 0)) {
+            throw new Error('The imported file contains no mesh geometry');
+        }
+        const root = createCharacterWrapper(result.transformNodes || [], meshes, meshes);
+
+        character = root;
+        window.currentCharacter = character;
+        window.currentCharacterMeshes = meshes;
+        
+        // Center the complete imported hierarchy
+        character.position = new BABYLON.Vector3(0, 0, 0);
+        
+        // Adjust character rotation to face correctly based on current facing setting
+        character.rotation = new BABYLON.Vector3(0, characterYRotation, 0);
+        
+        // Store animation groups both locally and globally
+        animationGroups = result.animationGroups || [];
+        animationGroups.forEach(removeNullAnimationTargets);
+        animationGroups = animationGroups.filter(group => group.targetedAnimations.length > 0);
+        window.animationGroups = animationGroups;
+        
+        // Handle no animations case
+        if (animationGroups.length === 0) {
+            showStatus("The model has no animations. Creating a simple animation.", true);
+            createDefaultAnimation();
+        }
+        
+        // Center and fit the complete imported model.
+        fitModelToView(meshes);
+        
+        // Populate animation dropdown
+        populateAnimationList();
+        
+        // Make sure to play the first animation
+        if (animationGroups.length > 0) {
+            playAnimation(0);
+        }
+        
+        console.log(`Loaded character with ${animationGroups.length} animations`);
+    }
+    
+    // Create a default animation if none exists
+    function createDefaultAnimation() {
+        const anim = new BABYLON.Animation(
+            "defaultAnim", 
+            "position.y", 
+            30,
+            BABYLON.Animation.ANIMATIONTYPE_FLOAT,
+            BABYLON.Animation.ANIMATIONLOOPMODE_CYCLE
+        );
+        
+        const keys = [];
+        keys.push({ frame: 0, value: character.position.y });
+        keys.push({ frame: 30, value: character.position.y + 0.2 });
+        keys.push({ frame: 60, value: character.position.y });
+        
+        anim.setKeys(keys);
+        
+        const animGroup = new BABYLON.AnimationGroup("Default");
+        animGroup.addTargetedAnimation(anim, character);
+        
+        animationGroups = [animGroup];
+    }
+    
+    // Populate animation dropdown
+    function populateAnimationList() {
+        // Clear existing options
+        animationList.innerHTML = '';
+        
+        // Add each animation to the dropdown
+        animationGroups.forEach((group, index) => {
+            const option = document.createElement('option');
+            option.value = index;
+            option.text = group.name;
+            animationList.appendChild(option);
+        });
+        
+        // Select and play the first animation
+        if (animationGroups.length > 0) {
+            animationList.value = "0";
+            playAnimation(0);
+        }
+    }
+    
+    // Play selected animation
+    function playAnimation(index) {
+        if (index < 0 || index >= animationGroups.length) return;
+
+        const selectedGroup = animationGroups[index];
+        removeNullAnimationTargets(selectedGroup);
+        if (!selectedGroup.targetedAnimations.length) {
+            showStatus('Animation has no valid targets.', true);
+            return;
+        }
+
+        // Stop and reset all animations first to prevent frame carry-over
+        if (scene) {
+            scene.animationGroups.forEach(group => {
+                group.stop();
+                group.reset();
+            });
+        }
+
+        currentAnimationGroup = selectedGroup;
+        window.currentAnimationGroup = currentAnimationGroup;
+        currentAnimationGroup.start(true);
+        showStatus(`Playing animation: ${currentAnimationGroup.name}`);
+        animationList.value = index.toString();
+    }
+    
+    // Recording sprite sheet functions
+    function startRecording() {
+        // Get the currently selected animation
+        const selectedIndex = parseInt(animationList.value);
+        
+        // Ensure we have a valid animation
+        if (!animationGroups || animationGroups.length === 0) {
+            showStatus("No animations available to record", true);
+            return;
+        }
+        
+        // Force play the selected animation if it's not already playing
+        if (!currentAnimationGroup || currentAnimationGroup !== animationGroups[selectedIndex]) {
+            playAnimation(selectedIndex);
+        }
+        
+        // Double check we have a valid animation now
+        if (!currentAnimationGroup) {
+            showStatus("Failed to start animation for recording", true);
+            return;
+        }
+        
+        // Get parameters from inputs with fallback values
+        totalFramesToCapture = Math.max(1, parseInt(framesInput.value) || 16);
+        
+        // Reset recording state
+        recordedFrames = [];
+        frameCount = 0;
+        isRecording = true;
+        
+        // Restart the animation from the beginning
+        removeNullAnimationTargets(currentAnimationGroup);
+        if (!currentAnimationGroup.targetedAnimations.length) {
+            showStatus('Animation has no valid targets.', true);
+            return;
+        }
+        currentAnimationGroup.stop();
+        currentAnimationGroup.reset();
+        currentAnimationGroup.start(true);
+        
+        showStatus(`Recording sprite sheet: frame 0/${totalFramesToCapture}`);
+        
+        // Disable record button during recording
+        recordBtn.disabled = true;
+        recordBtn.textContent = "Recording...";
+        
+        // Start the recording loop
+        setTimeout(() => {
+            recordingLoop();
+        }, 100);
+    }
+    
+    // Update the recordingLoop function to ensure proper frame timing
+    async function recordingLoop() {
+        if (!isRecording || !currentAnimationGroup) return;
+        
+        // Capture the current frame
+        captureFrame();
+        
+        // Wait for animation to advance
+        if (frameCount < totalFramesToCapture) {
+            // Calculate delay based on animation speed and length
+            const animSpeed = currentAnimationGroup.speedRatio || 1.0;
+            const animTotalFrames = currentAnimationGroup.to - currentAnimationGroup.from;
+            
+            // Calculate how many animation frames to advance per sprite frame
+            const framesPerCapture = animTotalFrames / totalFramesToCapture;
+            
+            // Calculate delay needed based on animation speed
+            // Use a more precise timing method to ensure consistent frames
+            const delay = (1000 / 30) * framesPerCapture / animSpeed;
+            
+            // Use setTimeout for next frame
+            setTimeout(recordingLoop, delay);
+        }
+    }
+    
+    // Update captureFrame to include better error handling and ensure proper image loading
+    function captureFrame() {
+        if (!isRecording || !currentAnimationGroup) return;
+        
+        try {
+            // Update status every few frames
+            if (frameCount % 5 === 0) {
+                showStatus(`Recording sprite sheet: frame ${frameCount}/${totalFramesToCapture}`);
+            }
+            
+            // Get desired cell dimensions from inputs
+            const cellWidth = parseInt(cellWidthInput.value) || 256;
+            const cellHeight = parseInt(cellHeightInput.value) || 256;
+            
+            // Force transparent background during capture
+            scene.clearColor = new BABYLON.Color4(0, 0, 0, 0);
+            
+            // Take the screenshot
+            BABYLON.Tools.CreateScreenshot(engine, camera, {
+                width: cellWidth,
+                height: cellHeight,
+                precision: 1
+            }, function(data) {
+                if (!data || data.length < 100) {
+                    // Something went wrong with the capture
+                    console.error("Invalid screenshot data received");
+                    captureRetry();
+                    return;
+                }
+                
+                // Store the image data with proper loading handling
+                const img = new Image();
+                img.onload = function() {
+                    recordedFrames.push(img);
+                    
+                    // Check if we've captured all frames
+                    frameCount++;
+                    showStatus(`Recording sprite sheet: frame ${frameCount}/${totalFramesToCapture}`);
+                    
+                    if (frameCount >= totalFramesToCapture) {
+                        finishRecording();
+                    }
+                };
+                
+                img.onerror = function(err) {
+                    console.error("Error loading captured frame:", err);
+                    captureRetry();
+                };
+                
+                // Set the source after attaching event handlers
+                img.src = data;
+            });
+        } catch (err) {
+            console.error("Error in captureFrame:", err);
+            captureRetry();
+        }
+    }
+    
+    // Add a retry mechanism for failed captures
+    function captureRetry() {
+        // If too many retries, abort
+        if (frameCount > totalFramesToCapture * 1.5) {
+            showStatus("Too many retries, aborting recording", true);
+            finishRecording(true);
+            return;
+        }
+        
+        // Try again after a short delay
+        setTimeout(() => {
+            if (isRecording) {
+                captureFrame();
+            }
+        }, 200);
+    }
+    
+    // Add a proper finish function to ensure complete recording
+    function finishRecording(hasError = false) {
+        isRecording = false;
+        
+        if (hasError) {
+            // Handle error case
+            recordBtn.disabled = false;
+            recordBtn.textContent = "Record Sprite Sheet";
+            return;
+        }
+        
+        // Validate we have all frames
+        if (recordedFrames.length !== totalFramesToCapture) {
+            showStatus(`Warning: Captured ${recordedFrames.length} frames instead of ${totalFramesToCapture}`, true);
+        }
+        
+        // Create the sprite sheet
+        if (recordedFrames.length > 0) {
+            showStatus(`Creating sprite sheet with ${recordedFrames.length} frames...`);
+            createSpriteSheet();
+        } else {
+            showStatus("Failed to capture any frames", true);
+            recordBtn.disabled = false;
+            recordBtn.textContent = "Record Sprite Sheet";
+        }
+    }
+    
+    // Add this helper function at the bottom of the file to improve animation timing
+    function getAnimationFrameRate(animGroup) {
+        // Try to determine the animation frame rate
+        if (animGroup && animGroup.animatables.length > 0) {
+            const anim = animGroup.animatables[0].animations[0];
+            if (anim) return anim.framePerSecond || 30;
+        }
+        return 30; // Default to 30fps if not determinable
+    }
+    
+    // Modify createSpriteSheet function to respect exact cell dimensions from user input
+
+    function createSpriteSheet() {
+        showStatus("Creating transparent sprite sheet...");
+        
+        // Get parameters
+        const numFrames = recordedFrames.length;
+        const numColumns = parseInt(columnsInput.value) || 4;
+        const numRows = Math.ceil(numFrames / numColumns);
+        
+        // Get exact cell dimensions from user input
+        const cellWidth = parseInt(cellWidthInput.value) || 256;
+        const cellHeight = parseInt(cellHeightInput.value) || 256;
+        
+        // Set the capture canvas size for the entire sprite sheet.
+        // Every frame uses the same camera view and fixed cell origin so the
+        // model's anchor does not move from frame to frame.
+        captureCanvas.width = cellWidth * numColumns;
+        captureCanvas.height = cellHeight * numRows;
+        captureContext.clearRect(0, 0, captureCanvas.width, captureCanvas.height);
+
+        for (let i = 0; i < numFrames; i++) {
+            const row = Math.floor(i / numColumns);
+            const col = i % numColumns;
+            const targetX = col * cellWidth;
+            const targetY = row * cellHeight;
+            const frame = recordedFrames[i];
+
+            captureContext.drawImage(
+                frame,
+                0, 0, frame.width, frame.height,
+                targetX, targetY, cellWidth, cellHeight
+            );
+        }
+        
+        // Update the metadata to reflect exact cell dimensions
+        const metadata = {
+            frameWidth: cellWidth,
+            frameHeight: cellHeight,
+            frames: numFrames,
+            columns: numColumns,
+            rows: numRows,
+            animationName: currentAnimationGroup.name.replace(/[^\w\s-]/g, '_'),  // Sanitize for filename
+            optimized: false,
+            date: new Date().toISOString(),
+            transparent: true,
+            view: {
+                characterYRotation: characterYRotation,
+                characterFacingDeg: Math.round(characterYRotation * 180 / Math.PI),
+                cameraBeta: cameraBeta,
+                cameraTiltDeg: Math.round(cameraBeta * 180 / Math.PI),
+                cameraAlpha: cameraAlpha,
+                cameraOrbitDeg: Math.round(cameraAlpha * 180 / Math.PI),
+                offsetX: cameraOffsetX,
+                offsetY: cameraOffsetY
+            }
+        };
+        
+        // Create downloadable sprite sheet image
+        const dataURL = captureCanvas.toDataURL('image/png');
+        const downloadLink = document.createElement('a');
+        downloadLink.href = dataURL;
+        downloadLink.download = `${currentAnimationGroup.name.replace(/[^\w\s-]/g, '_')}_spritesheet.png`;
+        document.body.appendChild(downloadLink);
+        downloadLink.click();
+        document.body.removeChild(downloadLink);
+        
+        // Create downloadable metadata JSON
+        const metadataBlob = new Blob([JSON.stringify(metadata, null, 2)], {type: 'application/json'});
+        const metadataURL = URL.createObjectURL(metadataBlob);
+        const metadataLink = document.createElement('a');
+        metadataLink.href = metadataURL;
+        metadataLink.download = `${currentAnimationGroup.name.replace(/[^\w\s-]/g, '_')}_metadata.json`;
+        document.body.appendChild(metadataLink);
+        metadataLink.click();
+        document.body.removeChild(metadataLink);
+        URL.revokeObjectURL(metadataURL);
+        
+        // Re-enable record button
+        recordBtn.disabled = false;
+        recordBtn.textContent = "Record Sprite Sheet";
+        
+        // Update status message with exact dimensions used
+        showStatus(`Sprite sheet created with ${numFrames} frames - Exact cell size: ${cellWidth}x${cellHeight}px`);
+    }
+    
+    // Create camera adjustment UI in the createScene function
+    function createCameraControls() {
+        // Create a container for camera controls
+        const cameraControlPanel = document.createElement('div');
+        cameraControlPanel.id = 'cameraControlPanel';
+        cameraControlPanel.className = 'control-panel';
+        cameraControlPanel.style.position = 'absolute';
+        cameraControlPanel.style.left = '10px';
+        cameraControlPanel.style.top = '10px';
+        cameraControlPanel.style.backgroundColor = 'rgba(0,0,0,0.7)';
+        cameraControlPanel.style.borderRadius = '5px';
+        cameraControlPanel.style.padding = '10px';
+        cameraControlPanel.style.color = 'white';
+        cameraControlPanel.style.zIndex = '100';
+        cameraControlPanel.style.display = 'flex';
+        cameraControlPanel.style.flexDirection = 'column';
+        cameraControlPanel.style.alignItems = 'center';
+        
+        // Add a title
+        const title = document.createElement('div');
+        title.textContent = 'Camera Position';
+        title.style.marginBottom = '10px';
+        title.style.fontWeight = 'bold';
+        cameraControlPanel.appendChild(title);
+        
+        // Create a grid for direction buttons
+        const controlGrid = document.createElement('div');
+        controlGrid.style.display = 'grid';
+        controlGrid.style.gridTemplateColumns = '1fr 1fr 1fr';
+        controlGrid.style.gridTemplateRows = '1fr 1fr 1fr';
+        controlGrid.style.gap = '3px';
+        
+        // Create buttons for different directions
+        const buttonStyle = 'width:32px; height:32px; background:#444; border:none; color:white; cursor:pointer; border-radius:4px; font-weight:bold;';
+        
+        // Top row
+        const btnEmpty1 = document.createElement('button');
+        btnEmpty1.style = buttonStyle;
+        btnEmpty1.style.visibility = 'hidden';
+        
+        const btnUp = document.createElement('button');
+        btnUp.innerHTML = '▲';
+        btnUp.style = buttonStyle;
+        btnUp.onclick = () => adjustCameraPosition(0, 1);
+        
+        const btnEmpty2 = document.createElement('button');
+        btnEmpty2.style = buttonStyle;
+        btnEmpty2.style.visibility = 'hidden';
+        
+        // Middle row
+        const btnLeft = document.createElement('button');
+        btnLeft.innerHTML = '◀';
+        btnLeft.style = buttonStyle;
+        btnLeft.onclick = () => adjustCameraPosition(-1, 0);
+        
+        const btnReset = document.createElement('button');
+        btnReset.innerHTML = '⌂';
+        btnReset.style = buttonStyle;
+        btnReset.onclick = resetCameraPosition;
+        
+        const btnRight = document.createElement('button');
+        btnRight.innerHTML = '▶';
+        btnRight.style = buttonStyle;
+        btnRight.onclick = () => adjustCameraPosition(1, 0);
+        
+        // Bottom row
+        const btnEmpty3 = document.createElement('button');
+        btnEmpty3.style = buttonStyle;
+        btnEmpty3.style.visibility = 'hidden';
+        
+        const btnDown = document.createElement('button');
+        btnDown.innerHTML = '▼';
+        btnDown.style = buttonStyle;
+        btnDown.onclick = () => adjustCameraPosition(0, -1);
+        
+        const btnEmpty4 = document.createElement('button');
+        btnEmpty4.style = buttonStyle;
+        btnEmpty4.style.visibility = 'hidden';
+        
+        // Add all buttons to the grid
+        controlGrid.appendChild(btnEmpty1);
+        controlGrid.appendChild(btnUp);
+        controlGrid.appendChild(btnEmpty2);
+        
+        controlGrid.appendChild(btnLeft);
+        controlGrid.appendChild(btnReset);
+        controlGrid.appendChild(btnRight);
+        
+        controlGrid.appendChild(btnEmpty3);
+        controlGrid.appendChild(btnDown);
+        controlGrid.appendChild(btnEmpty4);
+        
+        cameraControlPanel.appendChild(controlGrid);
+        
+        // Add step size control
+        const stepControl = document.createElement('div');
+        stepControl.style.marginTop = '10px';
+        stepControl.style.width = '100%';
+        stepControl.style.textAlign = 'center';
+        
+        const stepLabel = document.createElement('label');
+        stepLabel.textContent = 'Step Size:';
+        stepLabel.style.display = 'block';
+        stepLabel.style.marginBottom = '5px';
+        stepLabel.style.fontSize = '12px';
+        stepControl.appendChild(stepLabel);
+        
+        const stepSelect = document.createElement('select');
+        stepSelect.style.width = '100%';
+        stepSelect.style.backgroundColor = '#333';
+        stepSelect.style.color = 'white';
+        stepSelect.style.border = 'none';
+        stepSelect.style.padding = '3px';
+        
+        [0.1, 0.25, 0.5, 1.0].forEach(step => {
+            const option = document.createElement('option');
+            option.value = step;
+            option.textContent = step;
+            if (step === cameraAdjustStep) {
+                option.selected = true;
+            }
+            stepSelect.appendChild(option);
+        });
+        
+        stepSelect.onchange = (e) => {
+            window.cameraAdjustStep = parseFloat(e.target.value);
+            showStatus(`Camera step size set to ${window.cameraAdjustStep}`);
+        };
+        
+        stepControl.appendChild(stepSelect);
+        cameraControlPanel.appendChild(stepControl);
+        
+        // Add keyboard instructions
+        const keyboardHelp = document.createElement('div');
+        keyboardHelp.style.marginTop = '10px';
+        keyboardHelp.style.fontSize = '11px';
+        keyboardHelp.style.color = '#aaa';
+        keyboardHelp.textContent = 'Use arrow keys to adjust camera position';
+        cameraControlPanel.appendChild(keyboardHelp);
+        
+        // --- View Controls: facing, tilt, orbit ---
+        const viewSeparator = document.createElement('hr');
+        viewSeparator.style.width = '100%';
+        viewSeparator.style.border = 'none';
+        viewSeparator.style.borderTop = '1px solid #555';
+        viewSeparator.style.margin = '8px 0';
+        cameraControlPanel.appendChild(viewSeparator);
+        
+        const viewTitle = document.createElement('div');
+        viewTitle.textContent = 'View Controls';
+        viewTitle.style.fontWeight = 'bold';
+        viewTitle.style.fontSize = '12px';
+        viewTitle.style.marginBottom = '6px';
+        cameraControlPanel.appendChild(viewTitle);
+        
+        const sliderRefs = [];
+        function createSliderControl(labelText, min, max, step, initialValue, onChange) {
+            const container = document.createElement('div');
+            container.style.width = '100%';
+            container.style.marginBottom = '6px';
+            
+            const labelRow = document.createElement('div');
+            labelRow.style.display = 'flex';
+            labelRow.style.justifyContent = 'space-between';
+            labelRow.style.fontSize = '11px';
+            
+            const nameLabel = document.createElement('span');
+            nameLabel.textContent = labelText;
+            
+            const valueLabel = document.createElement('span');
+            valueLabel.textContent = Math.round(initialValue * 180 / Math.PI) + '°';
+            valueLabel.style.color = '#ffcc00';
+            
+            labelRow.appendChild(nameLabel);
+            labelRow.appendChild(valueLabel);
+            container.appendChild(labelRow);
+            
+            const slider = document.createElement('input');
+            slider.type = 'range';
+            slider.min = min;
+            slider.max = max;
+            slider.step = step;
+            slider.value = initialValue;
+            slider.style.width = '100%';
+            slider.style.margin = '2px 0';
+            slider.style.backgroundColor = 'transparent';
+            
+            slider.oninput = function() {
+                const val = parseFloat(this.value);
+                valueLabel.textContent = Math.round(val * 180 / Math.PI) + '°';
+                onChange(val);
+            };
+            
+            container.appendChild(slider);
+            sliderRefs.push({ slider, valueLabel, initialValue });
+            return container;
+        }
+        
+        // Character facing slider (Y rotation: 0 to 2*PI)
+        createSliderControl(
+            'Facing', 0, Math.PI * 2, Math.PI / 36, characterYRotation,
+            function(val) {
+                characterYRotation = val;
+                applyCharacterRotation();
+                showStatus(`Character facing: ${Math.round(val * 180 / Math.PI)}°`);
+            }
+        );
+        cameraControlPanel.appendChild(sliderRefs[sliderRefs.length - 1].slider.parentElement);
+        
+        // Camera tilt slider (beta)
+        createSliderControl(
+            'Tilt', Math.PI / 180, Math.PI * 359 / 180, Math.PI / 180, cameraBeta,
+            function(val) {
+                cameraBeta = val;
+                applyCameraView();
+                showStatus(`Camera tilt: ${Math.round(val * 180 / Math.PI)}°`);
+            }
+        );
+        cameraControlPanel.appendChild(sliderRefs[sliderRefs.length - 1].slider.parentElement);
+        
+        // Camera orbit slider (alpha: 0 to 2*PI)
+        createSliderControl(
+            'Orbit', 0, Math.PI * 2, Math.PI / 36, cameraAlpha,
+            function(val) {
+                cameraAlpha = val;
+                applyCameraView();
+                showStatus(`Camera orbit: ${Math.round(val * 180 / Math.PI)}°`);
+            }
+        );
+        cameraControlPanel.appendChild(sliderRefs[sliderRefs.length - 1].slider.parentElement);
+
+        // Numeric framing controls for checking animations without clipping.
+        const framingSeparator = document.createElement('hr');
+        framingSeparator.style.width = '100%';
+        framingSeparator.style.border = 'none';
+        framingSeparator.style.borderTop = '1px solid #555';
+        framingSeparator.style.margin = '8px 0';
+        cameraControlPanel.appendChild(framingSeparator);
+
+        const framingTitle = document.createElement('div');
+        framingTitle.textContent = 'Framing';
+        framingTitle.style.fontWeight = 'bold';
+        framingTitle.style.fontSize = '12px';
+        framingTitle.style.marginBottom = '4px';
+        cameraControlPanel.appendChild(framingTitle);
+
+        const createFramingInput = (labelText, id, value, min, max, step) => {
+            const row = document.createElement('div');
+            row.style.cssText = 'display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%; margin:4px 0;';
+
+            const label = document.createElement('label');
+            label.textContent = labelText;
+            label.htmlFor = id;
+            label.style.margin = '0';
+            label.style.fontSize = '11px';
+
+            const input = document.createElement('input');
+            input.type = 'number';
+            input.id = id;
+            input.value = value;
+            input.min = min;
+            input.max = max;
+            input.step = step;
+            input.style.width = '70px';
+            input.style.margin = '0';
+
+            row.appendChild(label);
+            row.appendChild(input);
+            cameraControlPanel.appendChild(row);
+            return input;
+        };
+
+        const zoomInput = createFramingInput('Zoom multiplier:', 'framingZoomInput', 1, 0.1, 100, 0.1);
+
+        const framingHint = document.createElement('div');
+        framingHint.textContent = '1 = fit. Larger values zoom out.';
+        framingHint.style.fontSize = '10px';
+        framingHint.style.color = '#aaa';
+        framingHint.style.margin = '2px 0 6px';
+        cameraControlPanel.appendChild(framingHint);
+
+        zoomInput.addEventListener('input', () => {
+            const value = parseFloat(zoomInput.value);
+            if (!Number.isFinite(value)) return;
+            zoomMultiplier = Math.max(0.1, Math.min(100, value));
+            zoomFactor = fitZoomFactor * zoomMultiplier;
+            updateOrthoCamera();
+        });
+
+        const refitButton = document.createElement('button');
+        refitButton.textContent = 'Re-fit model';
+        refitButton.style.width = '100%';
+        refitButton.style.marginTop = '4px';
+        refitButton.style.padding = '4px 8px';
+        refitButton.style.backgroundColor = '#555';
+        refitButton.style.color = 'white';
+        refitButton.style.border = 'none';
+        refitButton.style.borderRadius = '3px';
+        refitButton.style.cursor = 'pointer';
+        refitButton.style.fontSize = '11px';
+        refitButton.onclick = () => {
+            const meshes = window.currentCharacterMeshes || [];
+            if (!meshes.length) {
+                showStatus('Import a model first.', true);
+                return;
+            }
+            fitModelToView(meshes);
+            showStatus('Model framing updated.');
+        };
+        cameraControlPanel.appendChild(refitButton);
+
+        const animationHint = document.createElement('div');
+        animationHint.textContent = 'Play each animation and increase zoom if it clips.';
+        animationHint.style.fontSize = '10px';
+        animationHint.style.color = '#aaa';
+        animationHint.style.marginTop = '4px';
+        cameraControlPanel.appendChild(animationHint);
+        
+        // Reset view button
+        const resetViewBtn = document.createElement('button');
+        resetViewBtn.textContent = 'Reset View';
+        resetViewBtn.style.width = '100%';
+        resetViewBtn.style.marginTop = '4px';
+        resetViewBtn.style.padding = '4px 8px';
+        resetViewBtn.style.backgroundColor = '#555';
+        resetViewBtn.style.color = 'white';
+        resetViewBtn.style.border = 'none';
+        resetViewBtn.style.borderRadius = '3px';
+        resetViewBtn.style.cursor = 'pointer';
+        resetViewBtn.style.fontSize = '11px';
+        resetViewBtn.onclick = function() {
+            characterYRotation = Math.PI / 2;
+            cameraBeta = Math.PI / 3;
+            cameraAlpha = Math.PI / 2;
+            applyCharacterRotation();
+            applyCameraView();
+            sliderRefs.forEach(ref => {
+                ref.slider.value = ref.initialValue;
+                ref.valueLabel.textContent = Math.round(ref.initialValue * 180 / Math.PI) + '°';
+            });
+            showStatus("Character view reset to default");
+        };
+        cameraControlPanel.appendChild(resetViewBtn);
+        
+        // Add to document
+        document.body.appendChild(cameraControlPanel);
+        
+        // Add keyboard controls
+        document.addEventListener('keydown', (e) => {
+            switch(e.key) {
+                case 'ArrowUp':
+                    adjustCameraPosition(0, 1);
+                    break;
+                case 'ArrowDown':
+                    adjustCameraPosition(0, -1);
+                    break;
+                case 'ArrowLeft':
+                    adjustCameraPosition(-1, 0);
+                    break;
+                case 'ArrowRight':
+                    adjustCameraPosition(1, 0);
+                    break;
+                case 'Home':
+                    resetCameraPosition();
+                    break;
+                case 'End':
+                    resetCharacterView();
+                    break;
+            }
+        });
+        
+        return cameraControlPanel;
+    }
+    
+    // Create and set up the scene
+    try {
+        scene = await createScene();
+        
+        // Only start render loop after scene is created
+        engine.runRenderLoop(() => {
+            if (scene) {
+                scene.render();
+            }
+        });
+
+        // Handle window resize
+        window.addEventListener('resize', () => {
+            engine.resize();
+        });
+    } catch (error) {
+        console.error("Error creating scene:", error);
+    }
+
+    // Register event listeners
+    playBtn.addEventListener('click', () => {
+        const selectedIndex = parseInt(animationList.value);
+        playAnimation(selectedIndex);
+    });
+    
+    pauseBtn.addEventListener('click', () => {
+        if (currentAnimationGroup) {
+            currentAnimationGroup.pause();
+            showStatus(`Paused animation: ${currentAnimationGroup.name}`);
+        }
+    });
+    
+    animationList.addEventListener('change', () => {
+        const selectedIndex = parseInt(animationList.value);
+        playAnimation(selectedIndex);
+    });
+    
+    // Add sprite sheet recording event listener
+    recordBtn.addEventListener('click', startRecording);
+    
+    // Run the render loop with frame capture REMOVED from here
+    engine.runRenderLoop(() => {
+        scene.render();
+        // We'll handle frame capture separately with the recordingLoop function
+    });
+    
+    // Handle window resize
+    window.addEventListener('resize', () => {
+        // Resize the engine
+        engine.resize();
+        
+        // Ensure camera maintains square ratio
+        updateOrthoCamera();
+        
+        // Update canvas size to remain square
+        const size = Math.min(window.innerHeight, window.innerWidth);
+        canvas.style.width = `${size}px`;
+        canvas.style.height = `${size}px`;
+    });
+});
+document.addEventListener('DOMContentLoaded', async function() {
+    // Get references to HTML elements
+    const canvas = document.getElementById('renderCanvas');
+    const animationList = document.getElementById('animationList');
+    const playBtn = document.getElementById('playBtn');
+    const pauseBtn = document.getElementById('pauseBtn');
+    const statusElement = document.getElementById('statusMessage');
+    const recordBtn = document.getElementById('recordBtn');
+    const framesInput = document.getElementById('framesInput');
+    const columnsInput = document.getElementById('columnsInput');
+    const cellWidthInput = document.getElementById('cellWidthInput');
+    const cellHeightInput = document.getElementById('cellHeightInput');
+    
+    // Initialize BabylonJS
+    const engine = new BABYLON.Engine(canvas, true);
+    let scene, camera, character, animationGroups = [];
+    let currentAnimationGroup = null;
+    
+    // Sprite sheet recording variables
+    let isRecording = false;
+    let recordedFrames = [];
+    let frameCount = 0;
+    let totalFramesToCapture = 0;
+    const captureCanvas = document.createElement('canvas');
+    const captureContext = captureCanvas.getContext('2d');
+    
+    // Fix the scroll wheel to zoom functionality with a direct implementation
+    let zoomFactor = 5; // Initial orthographic zoom level
     
     // Display status messages to the user
     function showStatus(message, isError = false) {
