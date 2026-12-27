@@ -91,7 +91,7 @@
         }
         #spriteSheetPanel {
             position: absolute;
-            top: 190px;
+            bottom: 50px;
             right: 10px;
             background-color: rgba(0, 0, 0, 0.7);
             padding: 10px;
@@ -176,6 +176,14 @@
     <!-- BabylonJS and loaders -->
     <script src="https://cdn.babylonjs.com/babylon.js"></script>
     <script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"></script>
+    <script>
+        if (typeof BABYLON.registerBuiltInLoaders === 'function') {
+            BABYLON.registerBuiltInLoaders();
+        } else {
+            if (typeof BABYLON.RegisterGLTFFileLoader === 'function') BABYLON.RegisterGLTFFileLoader();
+            if (typeof BABYLON.RegisterFBXFileLoader === 'function') BABYLON.RegisterFBXFileLoader();
+        }
+    </script>
 </head>
 <body>
     <div class="canvas-container">
@@ -184,8 +192,16 @@
     <div id="controlPanel">
         <h3>Animation Controls</h3>
         <div class="upload-section">
-            <input type="file" id="characterUpload" accept=".glb">
-            <label for="characterUpload" class="upload-label">Upload Character (.glb)</label>
+            <input type="file" id="characterUpload" accept=".glb,.fbx">
+            <label for="characterUpload" class="upload-label">Upload Character (.glb or .fbx)</label>
+        </div>
+        <div class="upload-section">
+            <input type="file" id="textureUpload" accept="image/*,.tga" multiple>
+            <label for="textureUpload" class="upload-label">Import Textures</label>
+        </div>
+        <div class="upload-section">
+            <input type="file" id="animationUpload" accept=".fbx,.glb,.gltf">
+            <label for="animationUpload" class="upload-label">Import Animation</label>
         </div>
         <select id="animationList"></select>
         <button id="playBtn">Play</button>
@@ -212,15 +228,9 @@
             </div>
         </div>
         
-        <!-- Existing optimization toggle -->
-        <div style="display: flex; align-items: center; margin-top: 5px;">
-            <input type="checkbox" id="optimizeInput" checked style="width: auto; margin-right: 5px;">
-            <label for="optimizeInput">Center content (maintain exact cell size)</label>
-        </div>
-        
         <button id="recordBtn">Record Sprite Sheet</button>
         <div style="font-size: 11px; margin-top: 8px; color: #aaa;">
-            Cell dimensions will be exactly as specified. Content will be centered within cells if optimization is enabled.
+            Cell dimensions are fixed. Every frame uses the same camera view and anchor; no per-frame centering.
             Background is transparent for clean sprite sheets.
         </div>
     </div>
