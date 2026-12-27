@@ -196,8 +196,9 @@
             background-color: #27ae60;
         }
     </style>
-    <!-- Include gif.js library for GIF generation -->
-    <script src="https://cdn.jsdelivr.net/gh/jnordberg/gif.js@0.2.0/dist/gif.js"></script>
+    <!-- Local copies keep GIF export working when this file is opened directly. -->
+    <script src="js/gif.js"></script>
+    <script src="js/gif.worker.inline.js"></script>
 </head>
 <body>
     <div class="container">
@@ -514,59 +515,96 @@
                 if (!this.spriteSheet || !this.metadata) {
                     return Promise.reject(new Error('No sprite sheet loaded'));
                 }
-                
+                if (typeof GIF !== 'function') {
+                    return Promise.reject(new Error('GIF library failed to load. Reload the page and try again.'));
+                }
+
                 return new Promise((resolve, reject) => {
                     const fps = options.fps || this.fps;
                     const scale = options.scale || 1;
                     const loop = options.loop !== undefined ? options.loop : true;
                     const quality = options.quality || 10;
                     const onProgress = options.onProgress || (() => {});
-                    
-                    // Create a GIF encoder with the proper dimensions
+                    const width = Math.max(1, Math.round(this.metadata.frameWidth * scale));
+                    const height = Math.max(1, Math.round(this.metadata.frameHeight * scale));
+                    let workerUrl = null;
+                    let timeoutId = null;
+                    let settled = false;
+
+                    const cleanup = () => {
+                        if (timeoutId) clearTimeout(timeoutId);
+                        if (workerUrl) URL.revokeObjectURL(workerUrl);
+                    };
+                    const fail = error => {
+                        if (settled) return;
+                        settled = true;
+                        cleanup();
+                        reject(error instanceof Error ? error : new Error(String(error)));
+                    };
+
+                    // A Blob worker also works when the HTML is opened via file://.
+                    let workerScript = 'js/gif.worker.js';
+                    if (window.GIF_WORKER_SOURCE) {
+                        workerUrl = URL.createObjectURL(new Blob(
+                            [window.GIF_WORKER_SOURCE],
+                            { type: 'application/javascript' }
+                        ));
+                        workerScript = workerUrl;
+                    }
+
                     const gif = new GIF({
                         workers: 4,
                         quality: quality,
-                        width: this.metadata.frameWidth * scale,
-                        height: this.metadata.frameHeight * scale,
-                        workerScript: 'js/gif.worker.js',
-                        transparent: 'rgba(0,0,0,0)'
+                        width: width,
+                        height: height,
+                        workerScript: workerScript,
+                        transparent: 'rgba(0,0,0,0)',
+                        repeat: loop ? 0 : -1
                     });
-                    
-                    // Add each frame to the GIF
+
+                    onProgress(0);
+
+                    // Add each frame to the GIF. gif.js reports encoding progress separately.
                     for (let i = 0; i < this.metadata.frames; i++) {
                         const frameCanvas = this.getFrameForExport(i);
-                        
-                        // If we want to scale the frames
+                        let exportCanvas = frameCanvas;
+
                         if (scale !== 1) {
-                            const scaledCanvas = document.createElement('canvas');
-                            scaledCanvas.width = this.metadata.frameWidth * scale;
-                            scaledCanvas.height = this.metadata.frameHeight * scale;
-                            const ctx = scaledCanvas.getContext('2d');
+                            exportCanvas = document.createElement('canvas');
+                            exportCanvas.width = width;
+                            exportCanvas.height = height;
+                            const ctx = exportCanvas.getContext('2d');
                             ctx.drawImage(
-                                frameCanvas, 
+                                frameCanvas,
                                 0, 0, frameCanvas.width, frameCanvas.height,
-                                0, 0, scaledCanvas.width, scaledCanvas.height
+                                0, 0, width, height
                             );
-                            gif.addFrame(scaledCanvas, {delay: 1000 / fps, copy: true});
-                        } else {
-                            gif.addFrame(frameCanvas, {delay: 1000 / fps, copy: true});
                         }
-                        
-                        // Report progress
-                        onProgress((i + 1) / this.metadata.frames);
+                        gif.addFrame(exportCanvas, { delay: 1000 / fps, copy: true });
                     }
-                    
-                    // Set up event listeners
+
                     gif.on('progress', progress => {
-                        onProgress(progress); // Forward progress updates
+                        if (!settled) onProgress(progress);
                     });
-                    
+                    gif.on('error', fail);
                     gif.on('finished', blob => {
-                        resolve(blob); // Return the GIF blob
+                        if (settled) return;
+                        settled = true;
+                        cleanup();
+                        resolve(blob);
                     });
-                    
-                    // Start rendering the GIF
-                    gif.render();
+
+                    // Do not leave the button disabled forever if a worker cannot start.
+                    timeoutId = setTimeout(() => {
+                        try { gif.abort(); } catch (_) { /* already stopped */ }
+                        fail(new Error('GIF encoding timed out. Try reloading the page or using a local web server.'));
+                    }, 30000);
+
+                    try {
+                        gif.render();
+                    } catch (error) {
+                        fail(error);
+                    }
                 });
             }
         }
